@@ -12,9 +12,21 @@ assert fonts and features.check("raqm"), "Nepali font / raqm chaina"
 FONT = ImageFont.truetype(fonts[0], 52)
 
 lines = [l.strip() for l in open("script.txt", encoding="utf-8") if l.strip()]
+lines = [l.split("|")[0].strip() for l in lines]
 photos = sorted(p for p in glob.glob("*") if p.lower().endswith((".jpg", ".jpeg", ".png")))
 assert lines, "script.txt khali chha"
-assert photos, "Kamti ma euta photo upload garnus"
+media = []
+for i in range(len(lines)):
+    found = glob.glob(f"media/{i}.*")
+    if found:
+        media.append(found[0])
+    elif photos:
+        media.append(photos[i % len(photos)])
+    else:
+        media.append(media[-1] if media else None)
+assert any(media), "Photo/video bhetiena: script.txt ko keyword milaunus wa photo upload garnus"
+first = next(m for m in media if m)
+media = [m or first for m in media]
 
 def run(*cmd):
     subprocess.run(cmd, check=True)
@@ -87,19 +99,33 @@ video = subprocess.Popen(
      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", "video.mp4"],
     stdin=subprocess.PIPE)
 
-for i, (line, n) in enumerate(zip(lines, frames)):
-    photo = ImageOps.exif_transpose(Image.open(photos[i % len(photos)])).convert("RGB")
+def photo_frames(path, n, zoom_in):
+    photo = ImageOps.exif_transpose(Image.open(path)).convert("RGB")
     size = (int(W * 1.15), int(H * 1.15))
     base = ImageOps.fit(photo, size).filter(ImageFilter.GaussianBlur(40)).point(lambda c: int(c * 0.45))
     front = ImageOps.contain(photo, (W, H), Image.LANCZOS)  # photo nakatine
     base.paste(front, ((size[0] - front.width) // 2, (size[1] - front.height) // 2))
-    text = caption(line)
     for f in range(n):
-        p = f / n
-        z = p if i % 2 == 0 else 1 - p
+        z = f / n if zoom_in else 1 - f / n
         cw, ch = int(base.width - z * W * 0.12), int(base.height - z * H * 0.12)
         x, y = (base.width - cw) // 2, (base.height - ch) // 2
-        frame = base.resize((W, H), Image.BILINEAR, box=(x, y, x + cw, y + ch))
+        yield base.resize((W, H), Image.BILINEAR, box=(x, y, x + cw, y + ch))
+
+def clip_frames(path, n):
+    clip = subprocess.Popen(
+        ["ffmpeg", "-loglevel", "error", "-stream_loop", "-1", "-i", path, "-vf",
+         f"fps={FPS},scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}",
+         "-frames:v", str(n), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        stdout=subprocess.PIPE)
+    for f in range(n):
+        yield Image.frombytes("RGB", (W, H), clip.stdout.read(W * H * 3))
+    clip.wait()
+
+for i, (line, n) in enumerate(zip(lines, frames)):
+    path = media[i]
+    source = clip_frames(path, n) if path.endswith(".mp4") else photo_frames(path, n, i % 2 == 0)
+    text = caption(line)
+    for f, frame in enumerate(source):
         frame.paste(text, (0, 0), text)
         fade = min(1, (f + 1) / 8, (n - f) / 8)
         if fade < 1:
