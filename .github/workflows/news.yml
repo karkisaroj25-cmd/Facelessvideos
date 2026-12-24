@@ -1,0 +1,45 @@
+name: Hourly News
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Test only (no Facebook post)"
+        type: boolean
+        default: true
+permissions:
+  contents: write
+concurrency:
+  group: news-bot
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y fonts-noto-core libfribidi0
+          pip install -r requirements.txt
+      - run: python news_bot.py
+        env:
+          FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
+          FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
+          DRY_RUN: ${{ inputs.dry_run || 'false' }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cards
+          path: cards/
+          if-no-files-found: ignore
+      - name: Save posted list
+        if: always()
+        run: |
+          [ -f posted.json ] || exit 0
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add posted.json
+          git diff --cached --quiet || (git commit -m "update posted list" && git pull --rebase && git push)
