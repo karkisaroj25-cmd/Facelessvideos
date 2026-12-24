@@ -1,0 +1,25 @@
+name: Video banau
+on:
+  workflow_dispatch:
+    inputs:
+      voice:
+        description: Voice
+        type: choice
+        options: [ne-NP-SagarNeural, ne-NP-HemkalaNeural]
+jobs:
+  video:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg fonts-noto-core libfribidi0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install edge-tts pillow numpy
+      - run: python make_video.py
+        env:
+          VOICE: ${{ inputs.voice }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video
+          path: video.mp4
