@@ -16,10 +16,15 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install edge-tts pillow numpy
+      - run: python fetch_media.py
+        env:
+          PIXABAY_KEY: ${{ secrets.PIXABAY_KEY }}
       - run: python make_video.py
         env:
           VOICE: ${{ inputs.voice }}
       - uses: actions/upload-artifact@v4
         with:
           name: video
-          path: video.mp4
+          path: |
+            video.mp4
+            credits.txt
