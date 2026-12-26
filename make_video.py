@@ -207,16 +207,17 @@ def label(d, x, y, size, first_bg, first_fg, second_bg, second_fg):
 
 # ---------- your template video ----------
 SW, SH = 1280, 720                 # template size
+TEMPLATE = "VID_20261226_121523.mp4"   # your green-screen video
 TOP = 300                          # where the template sits in the tall video
 MH = round(SH * W / SW)
 
 
 def template_frames(start, secs):
-    if not Path("template.mp4").exists():
-        sys.exit("Upload your green-screen video as template.mp4")
+    if not Path(TEMPLATE).exists():
+        sys.exit("Upload your green-screen video: " + TEMPLATE)
     raw = subprocess.run(
         ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-t", str(secs), "-i",
-         "template.mp4", "-vf", f"fps={FPS},scale={SW}:{SH}", "-f", "rawvideo",
+         TEMPLATE, "-vf", f"fps={FPS},scale={SW}:{SH}", "-f", "rawvideo",
          "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
     size = SW * SH * 3
     return [Image.frombytes("RGB", (SW, SH), raw[i:i + size])
