@@ -20,7 +20,7 @@ COUNT = 10
 W, H = 1280, 720
 OUT, TMP = Path("output"), Path("tmp")
 SEEN = Path("seen.json")
-VOICE = "ne-NP-HemkalaNeural"   # male: ne-NP-SagarNeural
+VOICE = "hi-IN-MadhurNeural"   # male; reads Nepali with a slight Hindi accent
 NEPALI_DIGITS = False           # True shows १ २ ३
 TITLES = ["देश दुनियाको खबर", "हामी निरन्तर तपाईंको खबरको साथमा",
           'तपाईंको हातमा "खबर संक्षेप" को साथमा', "निष्पक्ष समाचारको स्वतन्त्र अभ्यास"]
@@ -167,7 +167,7 @@ def ticker_image(news):
 
 # ---------- animation ----------
 FPS, RATE = 25, 44100
-NUM_SECS, TRANS = 1.5, 0.45
+NUM_SECS, TRANS = 1.6, 0.6
 
 
 def ease(x):                      # 0..1, fast then slow
@@ -213,18 +213,26 @@ def rounded(size, radius):
 
 
 def backdrop(t):
-    """Light studio background with a slowly turning globe."""
-    img = vgrad((W, H), "#ffffff", "#dfe3ea")
+    """Blue newsroom background with a turning globe and moving light."""
+    if Path("background.jpg").exists():
+        return ImageOps.fit(Image.open("background.jpg").convert("RGB"), (W, H))
+    img = vgrad((W, H), "#123a7a", "#050d24")
     d = ImageDraw.Draw(img)
-    cx, cy, r = 1150, 330, 430
-    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline="#c3cad6", width=3)
-    for k in range(10):                                   # turning meridians
+    for k in range(6):                                    # light beams
+        x = (k * 300 + t * 70) % 1800 - 300
+        d.polygon([(x, H), (x + 200, 0), (x + 250, 0), (x + 50, H)], fill="#143670")
+    cx, cy, r = 1190, 330, 400
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], outline="#3b74c9", width=3)
+    for k in range(10):
         w = abs(int(r * math.cos(t * .25 + k * math.pi / 10)))
-        d.ellipse([cx - w, cy - r, cx + w, cy + r], outline="#ccd2dd", width=2)
+        d.ellipse([cx - w, cy - r, cx + w, cy + r], outline="#2a5aa8", width=2)
     for lat in range(-60, 90, 30):
         y = cy + r * math.sin(math.radians(lat))
         w = r * math.cos(math.radians(lat))
-        d.line([cx - w, y, cx + w, y], fill="#ccd2dd", width=2)
+        d.line([cx - w, y, cx + w, y], fill="#2a5aa8", width=2)
+    for k in range(6):                                    # running words
+        x = (k * 260 - t * 40) % 1560 - 200
+        d.text((x, 36), "NEWS", font=font(40), fill="#2f5da3", anchor="lm")
     return img
 
 
@@ -253,7 +261,7 @@ def title_banner(img, i, t):
         rise = int(70 * (1 - ease((local - (.5 if n else .15)) / .35)))
         d.text((484, 40 + rise), text, font=f, fill="white", anchor="mm")
     y = int(-120 + 150 * ease(t / .4))
-    img.paste(banner, (75, y))
+    img.paste(banner, (98, y))
 
 
 def badge(img, t):
@@ -261,7 +269,7 @@ def badge(img, t):
     if Path("logo.png").exists():
         logo = Image.open("logo.png").convert("RGBA")
         logo.thumbnail((150, 90))
-        img.paste(logo, (975, 580), logo)
+        img.paste(logo, (984, 582), logo)
         return
     words = CHANNEL.split()
     top, bottom = words[0], " ".join(words[1:]) or "NEWS"
@@ -288,7 +296,7 @@ def prepare(item, title):
 def story_frame(parts, i, t, secs):
     frame, gold, item = parts
     img = backdrop(t)
-    img.paste("#b9bfca", (40, 88), rounded((1104, 540), 70))       # shadow
+    img.paste("#030a1c", (40, 88), rounded((1104, 540), 70))       # shadow
     img.paste(gold, (30, 76), rounded((1104, 540), 70))
     p, mode = t / secs, i % 3
     zoom = [1.02 + .12 * p, 1.14 - .12 * p, 1.1][mode]
@@ -299,23 +307,26 @@ def story_frame(parts, i, t, secs):
     img.paste(moved, (49, 94), rounded(frame.size, 55))
     title_banner(img, i, t)
 
-    dx = int(-1100 * (1 - ease((t - .25) / .55)))         # headline bar
-    bar = vgrad((1002, 76), "#f0222d", "#a80a13")
+    bar = vgrad((1104, 76), "#f0222d", "#a80a13")
     d = ImageDraw.Draw(bar)
-    shine = int(t * 450) % 2000 - 200
-    d.polygon([(shine, 76), (shine + 40, 0), (shine + 62, 0), (shine + 22, 76)], fill="#ff5a62")
     d.rectangle([0, 0, 172, 76], fill="#eef0f3")
     chevrons(d, 28, 38, t, 27)
-    lines, f = wrap(item["title"], 46, 750)
-    size = 46 if len(lines) == 1 else 30
-    if len(lines) > 1:
-        lines, f = wrap(item["title"], size, 750)
-    rise = int(60 * (1 - ease((t - .7) / .4)))
-    for n, line in enumerate(lines):
-        d.text((567, 38 + (n - (len(lines) - 1) / 2) * 35 + rise), line,
-               font=f, fill="white", anchor="mm")
-    img.paste(bar, (28 + dx, 590))
-    badge(img, t)
+    shown = ease((t - .75) / .35)
+    if shown > 0:                          # text fades in, centred
+        lines, f = wrap(item["title"], 44, 730)
+        if len(lines) > 1:
+            lines, f = wrap(item["title"], 30, 730)
+        layer = bar.copy()
+        ld = ImageDraw.Draw(layer)
+        for n, line in enumerate(lines):
+            ld.text((555, 38 + (n - (len(lines) - 1) / 2) * 35), line,
+                    font=f, fill="white", anchor="mm")
+        bar = Image.blend(bar, layer, shown)
+    width = int(1104 * ease((t - .3) / .5))
+    if width > 0:
+        img.paste(bar.crop((0, 0, width, 76)), (30, 590))
+    if t > .8:
+        badge(img, t)
     d = ImageDraw.Draw(img)
     pop = max(1, int(38 * overshoot((t - .4) / .45)))     # animated number
     d.ellipse([100 - pop, 150 - pop, 100 + pop, 150 + pop], fill="#d9141e",
@@ -355,30 +366,17 @@ def number_frame(n, t):
 
 
 def transition(old, new, p, kind):
-    p = ease(p)
-    if kind % 3 == 0:                      # red and gold stripes sweep across
-        out = old.copy()
-        x = int(-300 + (W + 600) * p)
-        mask = Image.new("L", (W, H), 0)
-        ImageDraw.Draw(mask).polygon([(0, 0), (x + 200, 0), (x, H), (0, H)], fill=255)
-        out.paste(new, (0, 0), mask)
-        d = ImageDraw.Draw(out)
-        for off, width, color in ((-40, 50, GOLD), (10, 120, "#c60f19"), (130, 24, "#ffffff")):
-            a = x + off
-            d.polygon([(a + 200, 0), (a + 200 + width, 0), (a + width, H), (a, H)], fill=color)
-    elif kind % 3 == 1:                    # zoom through with a white flash
-        z = 1 + .5 * p
-        w, h = W / z, H / z
-        out = old.resize((W, H), Image.BILINEAR,
-                         box=((W - w) / 2, (H - h) / 2, (W + w) / 2, (H + h) / 2))
-        out = Image.blend(out, new, p)
-        out = Image.blend(out, Image.new("RGB", (W, H), "white"), .6 * math.sin(math.pi * p))
-    else:                                  # push upwards
-        y = int(H * p)
-        out = Image.new("RGB", (W, H))
-        out.paste(old, (0, -y))
-        out.paste(new, (0, H - y))
-        ImageDraw.Draw(out).rectangle([0, H - y - 8, W, H - y + 8], fill=GOLD)
+    p = min(max(p, 0), 1)
+    p = p * p * (3 - 2 * p)                # soft start and soft stop
+    x = int(-420 + (W + 800) * p)
+    out = old.copy()
+    mask = Image.new("L", (W, H), 0)
+    ImageDraw.Draw(mask).polygon([(0, 0), (x + 200, 0), (x, H), (0, H)], fill=255)
+    out.paste(new, (0, 0), mask)
+    d = ImageDraw.Draw(out)
+    for off, width, color in ((-40, 50, GOLD), (10, 120, "#c60f19"), (130, 24, "#ffffff")):
+        a = x + off
+        d.polygon([(a + 200, 0), (a + 200 + width, 0), (a + width, H), (a, H)], fill=color)
     return out
 
 
