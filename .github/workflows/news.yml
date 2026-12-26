@@ -1,0 +1,45 @@
+name: News video
+on:
+  schedule:               # UTC. Starts 30 min early because GitHub can be late.
+    - cron: "45 3 * * *"  # 10 AM Nepal
+    - cron: "45 8 * * *"  # 3 PM Nepal
+    - cron: "45 11 * * *" # 6 PM Nepal
+  workflow_dispatch:      # manual "Run workflow" button
+permissions:
+  contents: write
+concurrency: news-video
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-noto-core libfribidi0
+          pip install -r requirements.txt
+      - run: python make_video.py
+      - name: Wait for publish time
+        if: github.event_name == 'schedule'
+        env:
+          CRON: ${{ github.event.schedule }}
+        run: |
+          case "$CRON" in
+            "45 3 * * *") T=04:15 ;;
+            "45 8 * * *") T=09:15 ;;
+            *) T=12:15 ;;
+          esac
+          WAIT=$(( $(date -u -d "$T" +%s) - $(date -u +%s) ))
+          if [ $WAIT -gt 0 ]; then sleep $WAIT; fi
+      - name: Publish as GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "news-${{ github.run_id }}" output/*.mp4 --title "समाचार $(TZ=Asia/Kathmandu date '+%F %I:%M %p')" --notes "Source: ujyaaloonline.com"
+      - name: Remember used stories
+        run: |
+          git config user.name "news-bot"
+          git config user.email "news-bot@users.noreply.github.com"
+          git add seen.json
+          git diff --cached --quiet || (git commit -m "Update seen stories" && git push)
