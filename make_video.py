@@ -15,10 +15,10 @@ HOURS = 2
 CHANNEL = "समाचार अपडेट"   # your channel name
 NAVY, RED = "#0b1a33", "#c8102e"
 ACCIDENT = ["दुर्घटना", "घाइते", "आगलागी", "पहिरो", "बाढी", "ज्यान गयो", "मृत्यु"]
-SECTIONS = [("/politics", 6, None), ("/social", 4, ACCIDENT),   # (page, stories, filter)
-            ("/world", 6, None), ("/sport", 4, None)]
-COUNT = 20
-W, H = 1280, 720
+SECTIONS = [("/politics", 3, None), ("/social", 2, ACCIDENT),   # (page, stories, filter)
+            ("/world", 3, None), ("/sport", 2, None)]
+COUNT = 10
+W, H = 1080, 1350
 OUT, TMP = Path("output"), Path("tmp")
 SEEN = Path("seen.json")
 NEPALI_DIGITS = False           # True shows १ २ ३
@@ -154,210 +154,202 @@ def demo_news():
             for i in range(1, COUNT + 1)]
 
 
-def short_headline(title, limit=40):
-    title = " ".join(title.split())
-    if len(title) <= limit:
-        return title
-    out = ""
-    for word in title.split():
-        if len(out) + len(word) + 1 > limit:
-            break
-        out = (out + " " + word).strip()
-    return out + "…"
-
-
 def ease(x):
     x = min(max(x, 0.0), 1.0)
     return 1 - (1 - x) ** 3
 
 
-def wrap(text, size, width, lines):
-    """Split into lines, shrinking the text until it fits."""
-    while True:
-        f, out = font(size), [""]
-        for word in text.split():
-            trial = (out[-1] + " " + word).strip()
-            if f.getlength(trial) <= width or not out[-1]:
-                out[-1] = trial
-            else:
-                out.append(word)
-        fits = len(out) <= lines and all(f.getlength(x) <= width for x in out)
-        if fits or size <= 34:
-            if len(out) > lines:
-                out = out[:lines]
-                out[-1] += "…"
-            return out, f
-        size -= 3
-
-
-# ---------- video layout (your template, 1280x720 YouTube landscape) ----------
-TEMPLATE = "VID_20261226_121523.mp4"   # your green-screen video
+# ---------- design (based on your reference, 1080x1350) ----------
 FPS, RATE = 25, 44100
-TRANS = 1.2                            # transition with the news number
-SPEED = 1.15                           # reading speed of the voice
-BOX_W, BOX_H = 390, 236                # headline must stay inside this box
+TRANS = 1.0                      # slide change time
+SPEED = 1.15                     # reading speed
 
 
-def en_font(size):
-    for p in ("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+def en_font(size, slant=False):
+    name = "BoldOblique" if slant else "Bold"
+    for p in (f"/usr/share/fonts/truetype/dejavu/DejaVuSans-{name}.ttf",
               "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"):
         if Path(p).exists():
             return ImageFont.truetype(p, size)
     return font(size)
 
 
-def template_frames(start, secs):
-    if not Path(TEMPLATE).exists():
-        sys.exit("Upload your green-screen video: " + TEMPLATE)
-    raw = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-ss", str(start), "-t", str(secs), "-i",
-         TEMPLATE, "-vf", f"fps={FPS},scale={W}:{H}", "-f", "rawvideo",
-         "-pix_fmt", "rgb24", "-"], check=True, capture_output=True).stdout
-    size = W * H * 3
-    return [Image.frombytes("RGB", (W, H), raw[i:i + size])
-            for i in range(0, len(raw), size)]
-
-
-def green_mask(img):
-    r, g, b = img.split()
-    return ImageChops.subtract(g, ImageChops.lighter(r, b)).point(
-        lambda v: 255 if v > 60 else 0)
-
-
-def plate(d, points, color, text, fg, size):
-    d.polygon(points, fill=color)
-    xs, ys = [p[0] for p in points], [p[1] for p in points]
-    d.text((sum(xs) / 4, sum(ys) / 4), text, font=en_font(size), fill=fg, anchor="mm")
-
-
-def header(d):
-    plate(d, [(146, 54), (481, 83), (479, 160), (146, 165)], "#ffffff", "NEWS", "#a00008", 62)
-    plate(d, [(478, 78), (663, 96), (662, 171), (478, 160)], "#1022c8", "UPDATE", "white", 34)
-
-
-def top_right(d):
-    plate(d, [(829, 35), (1052, 35), (1052, 96), (829, 96)], "#6464f0", "NEWS", "white", 34)
-    plate(d, [(1051, 39), (1204, 39), (1204, 97), (1051, 97)], "#ff3030", "UPDATE", "white", 25)
-
-
-def bottom_label(d):
-    plate(d, [(116, 581), (260, 581), (256, 634), (112, 634)], "#ffffff", "NEWS", "#c8000f", 28)
-    plate(d, [(123, 634), (266, 634), (261, 676), (118, 676)], "#1e8bff", "UPDATE", "white", 23)
-
-
-def pillar(img, t):
-    side = Image.new("RGB", (484, 78), "#3434e8")
-    d = ImageDraw.Draw(side)
-    for k in range(3):
-        d.text((k * 340 - int(t * 70) % 340, 39), "NEWS UPDATE", font=en_font(34),
-               fill="#ff7088", anchor="lm")
-    img.paste(side.rotate(-90, expand=True), (24, 0))
+def bezier(p0, c, p1, n=60):
+    return [tuple((1 - t) ** 2 * p0[k] + 2 * (1 - t) * t * c[k] + t * t * p1[k]
+                  for k in range(2)) for t in (i / n for i in range(n + 1))]
 
 
 @lru_cache(maxsize=None)
-def loop_frames():
-    out = []
-    for img in template_frames(9.0, 2.4):       # calm part of the template
-        mask = green_mask(img)
-        d = ImageDraw.Draw(img)
-        header(d)
-        top_right(d)
-        bottom_label(d)
-        out.append((img, mask))
-    return out + out[-2:0:-1]                   # forward and back: no jump
+def curves():
+    """The red, grey and white wave at the bottom (drawn once, smooth edges)."""
+    img = Image.new("RGBA", (W * 2, H * 2))
+    d = ImageDraw.Draw(img)
+
+    def fill(points, color):
+        d.polygon([(x * 2, (y - 400) * 2) for x, y in points], fill=color)
+
+    bottom = [(W, H + 400), (0, H + 400)]
+    top = bezier((0, 1312), (430, 1640), (W, 1198))
+    fill(top + bottom, "#e4e4e4")
+    fill(top + bezier((W, 1262), (470, 1665), (0, 1330)), "#c6c6c6")
+    fill(bezier((0, 1312), (170, 1430), (370, 1448)) +
+         bezier((370, 1448), (560, 1500), (760, 1500)) +
+         bezier((760, 1500), (930, 1470), (W, 1385)) + bottom, "#9c0000")
+    fill(bezier((0, 1400), (420, 1610), (W, 1420)) + bottom, "#7a0000")
+    for k in range(9):                               # thin contour lines
+        y = 1500 + k * 50
+        line = (bezier((0, y), (90, y - 110), (170, y + 40)) +
+                bezier((170, y + 40), (250, y + 190), (420, y + 260)))
+        d.line([(x * 2, (yy - 400) * 2) for x, yy in line], fill="#8c1414", width=3)
+    return img.resize((W, H), Image.LANCZOS)
 
 
 @lru_cache(maxsize=None)
-def transition_frames():
-    out = []
-    for k, img in enumerate(template_frames(3.5, 0.7)):
-        t = 3.5 + k / FPS
-        pillar(img, t)
-        d = ImageDraw.Draw(img)
-        top_right(d)
-        if t < 3.72 or t > 4.12:
-            header(d)
-        if 3.74 <= t <= 4.02:                   # text on the turning board
-            plate(d, [(320, 295), (620, 295), (620, 425), (320, 425)],
-                  "#5a5ae0", "NEWS UPDATE", "white", 36)
-        plate(d, [(300, 590), (980, 590), (980, 678), (300, 678)],
-              "#d90000", "NEWS UPDATE", "white", 48)
-        out.append((img, green_mask(img)))
+def shade():
+    ramp = Image.new("L", (1, H))
+    for y in range(H):
+        ramp.putpixel((0, y), int(238 * min(max((y - 300) / 540, 0), 1)))
+    return ramp.resize((W, H))
+
+
+def gradient_shape(points, size):
+    """Orange-to-pink shape like the reference."""
+    mask = Image.new("L", size, 0)
+    ImageDraw.Draw(mask).polygon(points, fill=255)
+    ramp = Image.linear_gradient("L").rotate(90).resize(size)
+    color = Image.composite(Image.new("RGB", size, "#ff0f4f"),
+                            Image.new("RGB", size, "#ff5a2a"), ramp)
+    out = color.convert("RGBA")
+    out.putalpha(mask)
     return out
 
 
-def screen_photo(item):
-    photo, size = item["photo"], (590, 420)
-    if 1.1 <= photo.width / photo.height <= 1.8:
-        return ImageOps.fit(photo, size, Image.LANCZOS)
-    frame = ImageOps.fit(photo, size).filter(ImageFilter.GaussianBlur(20))
-    front = ImageOps.contain(photo, size, Image.LANCZOS)
-    frame.paste(front, ((size[0] - front.width) // 2, (size[1] - front.height) // 2))
-    return frame
+@lru_cache(maxsize=None)
+def kicker():
+    img = Image.new("RGBA", (610, 150))
+    red = gradient_shape([(15, 24), (185, 24), (222, 72), (185, 121), (0, 121)], (230, 150))
+    img.alpha_composite(red, (0, 0))
+    d = ImageDraw.Draw(img)
+    d.polygon([(195, 24), (392 + 135, 24), (512, 121), (195, 121), (232, 72)], fill="white")
+    d.text((100, 72), "THIS", font=en_font(52, True), fill="white", anchor="mm")
+    d.text((372, 72), "JUST IN", font=en_font(52, True), fill="#111111", anchor="mm")
+    bar = gradient_shape([(16, 0), (45, 0), (29, 98), (0, 98)], (46, 100))
+    img.alpha_composite(bar, (535, 0))
+    d.polygon([(572, 47), (599, 47), (583, 143), (556, 143)], fill="white")
+    return img
 
 
-def behind_green(img, mask, photo):
-    behind = img.copy()
-    behind.paste(photo, (690, 100))
-    return Image.composite(behind, img, mask)
+def wrap_words(text, f, width, limit):
+    lines = [[]]
+    for word in text.split():
+        if lines[-1] and f.getlength(" ".join(lines[-1] + [word])) > width:
+            lines.append([])
+        lines[-1].append(word)
+    if len(lines) > limit:
+        lines = lines[:limit]
+        lines[-1][-1] += "…"
+    return lines
 
 
-def boxed_headline(text):
-    """Largest size at which the whole headline fits inside the red box."""
-    text = short_headline(text, 45)
-    for size in range(56, 23, -2):
-        lines, f = wrap(text, size, BOX_W, 4)
-        step = int(f.size * 1.3)
-        if len(lines) * step <= BOX_H:
+def word_sprites(lines, f, x, y, step, center=None):
+    """Each word as its own small picture, so words can appear one by one."""
+    sprites = []
+    for n, words in enumerate(lines):
+        line = " ".join(words)
+        left = x if center is None else center - f.getlength(line) / 2
+        for k, word in enumerate(words):
+            px = left + f.getlength(" ".join(words[:k]) + (" " if k else ""))
+            sprite = Image.new("RGBA", (int(f.getlength(word)) + 20, int(f.size * 1.9)))
+            ImageDraw.Draw(sprite).text((10, int(f.size * 1.35)), word, font=f,
+                                        fill="white", anchor="ls")
+            sprites.append((sprite, int(px) - 10, int(y + n * step - f.size * 1.35)))
+    return sprites
+
+
+def fade_paste(img, sprite, xy, alpha):
+    if alpha <= 0:
+        return
+    mask = sprite.getchannel("A")
+    if alpha < 1:
+        mask = mask.point(lambda v: int(v * alpha))
+    img.paste(sprite, xy, mask)
+
+
+def reveal(img, sprites, t, start, span):
+    """Words appear from the LAST to the first, like your reference."""
+    gap = span / max(len(sprites), 1)
+    for k, (sprite, x, y) in enumerate(reversed(sprites)):
+        a = ease((t - start - k * gap) / .25)
+        fade_paste(img, sprite, (x - int(40 * (1 - a)), y), a)
+
+
+def prepare(item):
+    photo = ImageOps.fit(item["photo"], (W, 1100), Image.LANCZOS)
+    for size in (68, 62, 56, 50):
+        f = font(size)
+        lines = wrap_words(item["title"], f, 860, 99)
+        if len(lines) <= 4:
             break
-    return lines, f, step
+    lines = wrap_words(item["title"], f, 860, 4)
+    step = int(f.size * 1.3)
+    last = 790                                        # baseline of the last line
+    first = last - (len(lines) - 1) * step
+    head = word_sprites(lines, f, 50, first, step)
+    body_font = font(32)
+    body = word_sprites(wrap_words(item["summary"], body_font, 880, 3),
+                        body_font, 0, 1160, 46, center=W / 2)
+    return photo, head, body, first - f.size - 170
 
 
-def story_frame(photo, item, i, t, secs, ticker):
-    p = t / secs
-    zoom = 1.02 + .12 * (p if i % 2 else 1 - p)
-    w, h = photo.width / zoom, photo.height / zoom
-    x, y = (photo.width - w) * (.3 + .4 * p), (photo.height - h) * .4
-    moved = photo.resize(photo.size, Image.BICUBIC, box=(x, y, x + w, y + h))
-    frames = loop_frames()
-    img = behind_green(*frames[int(t * FPS) % len(frames)], moved)
-    pillar(img, t)
+def slide(parts, t, secs):
+    photo, head, body, kicker_y = parts
+    zoom = 1 + .09 * t / secs                          # slow photo zoom
+    w, h = W / zoom, 1100 / zoom
+    x, y = (W - w) / 2, (1100 - h) * .4
+    img = Image.new("RGB", (W, H), "#7a0000")
+    img.paste(photo.resize(photo.size, Image.BICUBIC, box=(x, y, x + w, y + h)), (0, 0))
+    img.paste("#050505", (0, 0, W, H), shade())
+    img.paste(curves(), (0, 0), curves())
+    if t < .35:                                        # fade in from white
+        img = Image.blend(Image.new("RGB", (W, H), "white"), img, .1 + .9 * t / .35)
+    leaving = 1 - ease((t - (secs - .9)) / .4)         # tags leave at the end
+
+    a = ease((t - .35) / .35)
+    fade_paste(img, kicker(), (40 - int(500 * (1 - a)), int(kicker_y)), min(a, leaving))
+
+    reveal(img, head, t, .6, .7)
     d = ImageDraw.Draw(img)
-    d.text((474, 225), item.get("section", "समाचार"), font=font(30),
-           fill="#ffe600", anchor="mm")
-    lines, f, step = boxed_headline(item["title"])
-    for n, line in enumerate(lines):
-        shown = ease((t - .15 - n * .12) / .35)
-        if shown > 0:
-            d.text((474, 370 + (n - (len(lines) - 1) / 2) * step + int(24 * (1 - shown))),
-                   line, font=f, fill="white", anchor="mm")
-    bar = Image.new("RGB", (874, 56), "#8c0007")             # scrolling news
-    off = int(t * 140) % ticker.width
-    for bx in range(-off, bar.width, ticker.width):
-        bar.paste(ticker, (bx, 0))
-    img.paste(bar, (276, 603))
+    if t > 1.0:
+        d.text((52, 865), f"– {datetime.now(NPT):%d %B, %Y}".upper(),
+               font=en_font(32), fill="#eeeeee", anchor="ls")
+    reveal(img, body, t, 1.0, 1.1)
+    rise = int(110 * (1 - ease((t - .9) / .4)))
+    for cx in (451, 510, 569, 628):
+        d.ellipse([cx - 14, 1298 + rise, cx + 14, 1326 + rise], outline="white", width=7)
     return img
 
 
-def number_transition(photo, i, k, total):
-    """The template's arrow transition with the news number on top."""
-    frames = transition_frames()
-    img = behind_green(*frames[k * len(frames) // total], photo)
+def change(old, new, p, number):
+    """Curved red sheet rises, shows the number, then opens the next slide."""
+    p = min(max(p, 0), 1)
+    cover = p < .5
+    q = p * 2 if cover else (p - .5) * 2
+    q = q * q * (3 - 2 * q)
+    img = (old if cover else new).copy()
     d = ImageDraw.Draw(img)
-    pop = ease(k / FPS / .35)
-    r = int(180 * pop)
-    if r > 20:
-        d.ellipse([470 - r, 360 - r, 470 + r, 360 + r], fill="#d90000",
-                  outline="#ffe600", width=12)
-        d.text((470, 360), str(i), font=en_font(int(190 * pop)), fill="white", anchor="mm")
-    return img
-
-
-def ticker_image(item):
-    text = f'{item["title"]}: {item["summary"]}     ◆     '
-    f = font(34)
-    img = Image.new("RGB", (int(f.getlength(text)) + 10, 56), "#8c0007")
-    ImageDraw.Draw(img).text((0, 28), text, font=f, fill="white", anchor="lm")
+    edge = int(1730 - 1930 * q)
+    if cover:
+        for off, color in ((-90, "#e4e4e4"), (-45, "#c6c6c6"), (0, "#9c0000")):
+            d.polygon(bezier((0, edge + off), (540, edge + off + 260),
+                             (W, edge + off - 120)) + [(W, H), (0, H)], fill=color)
+        middle = max(H // 2, edge + 500)
+    else:
+        for off, color in ((90, "#e4e4e4"), (45, "#c6c6c6"), (0, "#9c0000")):
+            d.polygon([(0, 0), (W, 0)] + bezier((W, edge + off - 120), (540, edge + off + 260),
+                                                (0, edge + off)), fill=color)
+        middle = min(H // 2, edge - 350)
+    d.ellipse([370, middle - 170, 710, middle + 170], outline="white", width=14)
+    d.text((540, middle), str(number), font=en_font(170), fill="white", anchor="mm")
     return img
 
 
@@ -444,14 +436,15 @@ def build(news, demo):
     music = make_sounds()
     events, plan, clock = [], [], 0.0
     for i, item in enumerate(news, 1):
-        events.append((TMP / "whoosh.wav", clock, 0.45))
-        clock += TRANS
-        secs = 3.0
+        secs = 7.0
+        if i > 1:
+            events.append((TMP / "whoosh.wav", clock, 0.6))
+            clock += TRANS
         if not demo:
             mp3 = TMP / f"voice{i}.mp3"
             speak(f'{item["title"].rstrip("।")}। {item["summary"]}', mp3)
-            secs = duration(mp3) + 0.5
-            events.append((mp3, clock + 0.1, 1.4))
+            secs = max(duration(mp3) + 1.4, 5.0)
+            events.append((mp3, clock + .5, 1.4))
         clock += secs
         plan.append((i, item, secs))
     audio = mix_audio(events, music, clock)
@@ -463,13 +456,16 @@ def build(news, demo):
          "-s", f"{W}x{H}", "-r", str(FPS), "-i", "-", "-i", str(audio),
          "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
          "-c:a", "copy", "-shortest", str(final)], stdin=subprocess.PIPE)
+    last = None
     for i, item, secs in plan:
-        photo, ticker = screen_photo(item), ticker_image(item)
-        total = round(TRANS * FPS)
-        for k in range(total):
-            video.stdin.write(number_transition(photo, i, k, total).tobytes())
+        parts = prepare(item)
+        if last is not None:
+            first = slide(parts, 0, secs)
+            for k in range(round(TRANS * FPS)):
+                video.stdin.write(change(last, first, k / FPS / TRANS, i).tobytes())
         for k in range(round(secs * FPS)):
-            video.stdin.write(story_frame(photo, item, i, k / FPS, secs, ticker).tobytes())
+            last = slide(parts, k / FPS, secs)
+            video.stdin.write(last.tobytes())
     video.stdin.close()
     if video.wait():
         sys.exit("ffmpeg failed")
