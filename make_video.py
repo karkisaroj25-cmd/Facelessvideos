@@ -7,7 +7,12 @@ from urllib.parse import urljoin
 import requests
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageOps
 
-SITE = "https://ujyaaloonline.com"
+SITE = "https://www.ujyaaloonline.com"
+NPT = timezone(timedelta(hours=5, minutes=45))
+HOURS = 2
+ACCIDENT = ["दुर्घटना", "घाइते", "आगलागी", "पहिरो", "बाढी", "ज्यान गयो", "मृत्यु"]
+SECTIONS = [("/politics", 3, None), ("/social", 2, ACCIDENT),   # (page, stories, filter)
+            ("/world", 3, None), ("/sport", 2, None)]
 COUNT = 10
 W, H = 1280, 720
 OUT, TMP = Path("output"), Path("tmp")
@@ -34,60 +39,94 @@ def get(url):
     return r
 
 
-def candidate_links():
-    """Try the RSS feed first, then links on the home page."""
+def page_links(path):
+    """Article links (/detail/12345) on a page, in page order."""
     from bs4 import BeautifulSoup
     try:
-        soup = BeautifulSoup(get(SITE + "/feed").content, "xml")
-        links = [i.link.text.strip() for i in soup.find_all("item") if i.link]
-        if len(links) >= COUNT:
-            return links
+        soup = BeautifulSoup(get(SITE + path).text, "html.parser")
     except requests.RequestException as e:
-        print("Feed failed:", e)
-    soup = BeautifulSoup(get(SITE).text, "html.parser")
+        print("Failed:", path, e)
+        return []
     links = []
     for a in soup.select("a[href]"):
-        u = urljoin(SITE, a["href"]).split("#")[0]
-        # article URLs contain a number or a long slug
-        if u.startswith(SITE) and re.search(r"/\d{3,}|/[^/]{30,}/?$", u):
-            if u not in links and not re.search(r"/(category|tag|author)/", u):
-                links.append(u)
+        u = urljoin(SITE + "/", a["href"]).split("#")[0]
+        if re.search(r"/detail/\d+/?$", u) and u not in links:
+            links.append(u)
+    print(path or "/", "->", len(links), "links")
     return links
+
+
+def published_time(soup, html):
+    m = soup.find("meta", property="article:published_time")
+    value = m.get("content") if m else None
+    if not value:
+        found = re.search(r'"datePublished"\s*:\s*"([^"]+)"', html)
+        value = found.group(1) if found else None
+    if not value:
+        return None
+    try:
+        t = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=NPT)
 
 
 def read_article(url):
     from bs4 import BeautifulSoup
-    soup = BeautifulSoup(get(url).text, "html.parser")
+    html = get(url).text
+    soup = BeautifulSoup(html, "html.parser")
 
     def meta(name):
         m = soup.find("meta", property=name)
         return (m.get("content") or "").strip() if m else ""
 
     title, image = meta("og:title"), meta("og:image")
-    if not title or not image:
+    if not title or not image or image.endswith("default.png"):
         return None
     photo = Image.open(io.BytesIO(get(urljoin(url, image)).content)).convert("RGB")
-    return {"url": url, "title": title.split(" | ")[0],
-            "summary": meta("og:description")[:300], "photo": photo}
+    return {"url": url, "title": title.split(" :: ")[0].split(" | ")[0],
+            "summary": meta("og:description")[:300], "photo": photo,
+            "time": published_time(soup, html)}
 
 
 def collect():
-    seen = json.loads(SEEN.read_text()) if SEEN.exists() else []
-    links = candidate_links()
-    # new stories first, older ones only to fill up to COUNT
-    links.sort(key=lambda u: u in seen)
-    news = []
-    for u in links:
-        try:
-            item = read_article(u)
-        except Exception as e:
-            print("Skipped", u, e)
-            continue
-        if item:
-            news.append(item)
-        if len(news) == COUNT:
-            return news
-    sys.exit(f"Only {len(news)} stories found; check the site selectors.")
+    seen = set(json.loads(SEEN.read_text())) if SEEN.exists() else set()
+    home = page_links("")          # home page position = how prominent it is
+    now = datetime.now(NPT)
+    cache, chosen = {}, []
+
+    def load(u):
+        if u not in cache:
+            try:
+                cache[u] = read_article(u)
+            except Exception as e:
+                print("Skipped", u, e)
+                cache[u] = None
+        return cache[u]
+
+    def rank(item):
+        recent = item["time"] and now - item["time"] <= timedelta(hours=HOURS)
+        place = home.index(item["url"]) if item["url"] in home else 999
+        number = int(re.search(r"\d+", item["url"].split("/detail/")[1]).group())
+        # not used before, then last 2 hours, then home page, then newest
+        return (item["url"] in seen, not recent, place, -number)
+
+    for path, quota, words in SECTIONS:
+        items = [load(u) for u in page_links(path)[:25]]
+        items = [i for i in items if i and i not in chosen]
+        if words:
+            items = [i for i in items
+                     if any(w in i["title"] + i["summary"] for w in words)]
+        chosen += sorted(items, key=rank)[:quota]
+
+    if len(chosen) < COUNT:        # fill up with other top stories
+        extra = [load(u) for u in (page_links("/latest-news") + home)[:40]]
+        for i in sorted([x for x in extra if x], key=rank):
+            if i not in chosen and len(chosen) < COUNT:
+                chosen.append(i)
+    if not chosen:
+        sys.exit("No stories found. The site may be blocking GitHub.")
+    return chosen[:COUNT]
 
 
 def demo_news():
@@ -212,7 +251,7 @@ def build(news, demo):
 
     listing = TMP / "list.txt"
     listing.write_text("".join(f"file '{c.name}'\n" for c in clips))
-    now = datetime.now(timezone(timedelta(hours=5, minutes=45)))
+    now = datetime.now(NPT)
     final = OUT / f"news-{now:%Y-%m-%d-%H%M}.mp4"
     run("-f", "concat", "-safe", 0, "-i", listing, "-c", "copy", final)
     return final
