@@ -78,6 +78,12 @@ def published_time(soup, html):
     return t if t.tzinfo else t.replace(tzinfo=NPT)
 
 
+def full_sentences(text, limit=600):
+    text = " ".join(text.split())[:limit]
+    end = max(text.rfind("।"), text.rfind("?"), text.rfind("!"))
+    return text[:end + 1] if end > 40 else text.rstrip(" .…") + "।"
+
+
 def read_article(url):
     from bs4 import BeautifulSoup
     html = get(url).text
@@ -92,7 +98,7 @@ def read_article(url):
         return None
     photo = Image.open(io.BytesIO(get(urljoin(url, image)).content)).convert("RGB")
     return {"url": url, "title": title.split(" :: ")[0].split(" | ")[0],
-            "summary": meta("og:description")[:300], "photo": photo,
+            "summary": full_sentences(meta("og:description")), "photo": photo,
             "time": published_time(soup, html)}
 
 
@@ -156,7 +162,7 @@ def fit_text(d, text, size, width):
 
 
 def ticker_image(news):
-    text = "     ◆     ".join(n["title"] for n in news) + "     ◆     "
+    text = "     ◆     ".join(f'{n["title"]}: {n["summary"]}' for n in news) + "     ◆     "
     f = font(26)
     img = Image.new("RGB", (max(int(f.getlength(text)), 100), 50), "white")
     ImageDraw.Draw(img).text((0, 25), text, font=f, fill="#1533a8", anchor="lm")
@@ -281,6 +287,22 @@ def badge(img, t):
     d.text((1047, 646), text, font=f, fill="white", anchor="mm")
 
 
+def short_headline(title, limit=40):
+    """Short, clean headline for the red bar."""
+    title = " ".join(title.split())
+    if len(title) <= limit:
+        return title
+    for part in re.split(r"\s*[:;|!?।,]\s*|\s+[-–—]\s+", title):
+        if 15 <= len(part) <= limit:
+            return part
+    out = ""
+    for word in title.split():
+        if len(out) + len(word) + 1 > limit:
+            break
+        out = (out + " " + word).strip()
+    return out + "…"
+
+
 def prepare(item, title):
     photo, size = item["photo"], (1066, 506)
     if 1.4 <= photo.width / photo.height <= 2.6:
@@ -313,9 +335,9 @@ def story_frame(parts, i, t, secs):
     chevrons(d, 28, 38, t, 27)
     shown = ease((t - .75) / .35)
     if shown > 0:                          # text fades in, centred
-        lines, f = wrap(item["title"], 44, 730)
+        lines, f = wrap(short_headline(item["title"]), 44, 730)
         if len(lines) > 1:
-            lines, f = wrap(item["title"], 30, 730)
+            lines, f = wrap(short_headline(item["title"]), 30, 730)
         layer = bar.copy()
         ld = ImageDraw.Draw(layer)
         for n, line in enumerate(lines):
@@ -333,8 +355,6 @@ def story_frame(parts, i, t, secs):
               outline="#ffd21f", width=min(5, pop))
     if pop > 20:
         d.text((100, 150), digits(i), font=font(40), fill="white", anchor="mm")
-    d.text((1096, 560), "स्रोत: उज्यालो अनलाइन", font=font(19), fill="white",
-           anchor="rs", stroke_width=2, stroke_fill="black")
     return img
 
 
@@ -380,6 +400,38 @@ def transition(old, new, p, kind):
     return out
 
 
+# ---------- presenter script ----------
+LEAD = {"राजनीति": "राजनीतिक समाचार।", "दुर्घटना": "दुर्घटनासम्बन्धी समाचार।",
+        "अन्तर्राष्ट्रिय": "अन्तर्राष्ट्रिय समाचार।", "खेलकुद": "अब खेलकुद समाचार।"}
+
+
+def script(i, item, total):
+    if i == 1:
+        lead = "सुरुमा, "
+    elif i == total:
+        lead = "र अन्त्यमा, "
+    else:
+        lead = "अर्को, "
+    lead += LEAD.get(item.get("section"), "समाचार।")
+    return f'{lead} {item["title"].rstrip("।")}। {item["summary"]}'
+
+
+def card(line1, line2, t):
+    img = backdrop(t)
+    d = ImageDraw.Draw(img)
+    half = int(450 * ease(t / .5))
+    if half > 5:
+        d.rectangle([640 - half, 250, 640 + half, 390], fill="#c60f19")
+        d.rectangle([640 - half, 390, 640 + half, 400], fill=GOLD)
+    if t > .35:
+        text, f = fit_text(d, line1, 70, 860)
+        d.text((640, 320), text, font=f, fill="white", anchor="mm")
+        text, f = fit_text(d, line2, 42, 1000)
+        d.text((640, 460), text, font=f, fill="white", anchor="mm")
+    chevrons(d, 570, 560, t, 28)
+    return img
+
+
 # ---------- audio ----------
 def run(*args):
     subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *map(str, args)], check=True)
@@ -387,7 +439,7 @@ def run(*args):
 
 async def speak(text, path):
     import edge_tts
-    await edge_tts.Communicate(text, VOICE, rate="+5%").save(str(path))
+    await edge_tts.Communicate(text, VOICE, rate="+0%").save(str(path))
 
 
 def duration(path):
@@ -453,19 +505,30 @@ def build(news, demo):
     music = make_sounds()
     ticker = Image.open(ticker_image(news)).convert("RGB")
     events, plan, clock = [], [], 0.0
+    hello = f"नमस्कार! {CHANNEL}मा यहाँलाई स्वागत छ। प्रस्तुत छन् अहिलेका प्रमुख समाचार।"
+    bye = f"आजका प्रमुख समाचार यति नै। {CHANNEL} हेर्नुभएकोमा धन्यवाद। नमस्कार!"
+
+    def narrate(name, text, start):
+        if demo:
+            return 3.0
+        path = TMP / f"{name}.mp3"
+        asyncio.run(speak(text, path))
+        events.append((path, start + TRANS, 1.3))
+        return duration(path) + 1.0
+
+    events.append((TMP / "whoosh.wav", clock, 0.45))
+    intro_secs = narrate("intro", hello, clock)
+    clock += intro_secs
     for i, item in enumerate(news, 1):
-        secs = 3.0
-        if not demo:
-            mp3 = TMP / f"voice{i}.mp3"
-            asyncio.run(speak(f'{item["title"]}। {item["summary"]}', mp3))
-            secs = duration(mp3) + 1.0
         events.append((TMP / "whoosh.wav", clock, 0.45))
         clock += NUM_SECS                    # number first
         events.append((TMP / "whoosh.wav", clock, 0.45))
-        if not demo:
-            events.append((mp3, clock + TRANS, 1.3))
+        secs = narrate(f"voice{i}", script(i, item, len(news)), clock)
         clock += secs                        # then the news
         plan.append((i, item, secs))
+    events.append((TMP / "whoosh.wav", clock, 0.45))
+    outro_secs = narrate("outro", bye, clock)
+    clock += outro_secs
     audio = mix_audio(events, music, clock)
 
     now = datetime.now(NPT)
@@ -495,10 +558,12 @@ def build(news, demo):
             frame_no += 1
         segment += 1
 
+    show(lambda t: card(CHANNEL, "अहिलेका प्रमुख समाचार", t), intro_secs)
     for i, item, secs in plan:
         show(lambda t: number_frame(i, t), NUM_SECS)
         parts = prepare(item, TITLES[(i - 1) % len(TITLES)])
         show(lambda t: story_frame(parts, i, t, secs), secs)
+    show(lambda t: card("धन्यवाद", CHANNEL, t), outro_secs)
     video.stdin.close()
     if video.wait():
         sys.exit("ffmpeg failed")
