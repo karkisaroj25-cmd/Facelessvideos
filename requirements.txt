@@ -2,4 +2,4 @@ requests
 beautifulsoup4
 lxml
 pillow
-edge-tts
+gTTS
