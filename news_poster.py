@@ -426,6 +426,32 @@ def poster(n, group, path):
            fill=RED if light else YELLOW, anchor="mm")
     img.save(path)
 
+PROMPT = """Rewrite this Nepali news headline so it is catchy and makes people want to read.
+Rules: Nepali only. Use only facts in the original. No new names, numbers, claims, blame or quotes.
+Do not exaggerate. Keep "alleged" or "claimed" wording. At most 12 words. Reply with the headline only.
+Headline: """
+
+def numbers(text):
+    text = text.translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+    return set(re.findall(r"\d+", text))
+
+def viral(title):
+    """Gemini le headline lekhchha; shanka bhaye purano nai rakhchha."""
+    key = os.getenv("GEMINI_API_KEY")
+    if not key or any(w in title for w in SENSITIVE.split()):
+        return title
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+    try:
+        res = requests.post(url, headers={"x-goog-api-key": key}, timeout=30,
+                            json={"contents": [{"parts": [{"text": PROMPT + title}]}]})
+        res.raise_for_status()
+        new = res.json()["candidates"][0]["content"]["parts"][0]["text"].strip().strip('"*')
+        if new and "\n" not in new and len(new) <= len(title) * 1.6 and numbers(new) <= numbers(title):
+            return new
+    except (requests.RequestException, KeyError, IndexError, ValueError) as ex:
+        print("headline:", ex, file=sys.stderr)
+    return title
+
 def main():
     if not features.check("raqm"):
         print("Chetawani: raqm chhaina, Nepali akshar bigrana sakchha", file=sys.stderr)
@@ -436,8 +462,10 @@ def main():
     os.makedirs("output", exist_ok=True)
     report = []
     for i, g in enumerate(groups, 1):
+        original = g[0]["title"]
+        g[0]["title"] = viral(original)
         poster(i - 1 + datetime.now(NPT).hour, g, f"output/news_{i}.png")
-        report.append(dict(poster=f"news_{i}.png", title=g[0]["title"],
+        report.append(dict(poster=f"news_{i}.png", title=g[0]["title"], original=original,
                            links=[x["link"] for x in g]))
     used = load_seen() + [x["link"] for g in groups for x in g]
     with open("output/seen_posters.json", "w", encoding="utf-8") as fh:
