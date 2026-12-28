@@ -16,6 +16,7 @@ TOP = int(os.getenv("TOP", "5"))
 S = 2  # HD: 2160x2700
 CARTOON = os.getenv("CARTOON", "0") == "1"
 CHITWAN = "चितवन भरतपुर रत्ननगर खैरहनी राप्ती कालिका माडी सौराहा नारायणगढ गितानगर Chitwan".split()
+CUTOUT = os.getenv("CUTOUT", "0") == "1"  # hatti jasta kura katine bhayekole band
 USE_PHOTO = os.getenv("USE_PHOTO", "0") == "1"
 NPT = timezone(timedelta(hours=5, minutes=45))
 UA = {"User-Agent": "Mozilla/5.0 (NewsPosterBot)"}
@@ -236,7 +237,7 @@ def visual(item, h, bg=None, cut_ok=True):
     if pic:  # rang ra dhar matra chamkaune, photo ko kura nafarne
         pic = ImageEnhance.Color(ImageEnhance.Contrast(pic).enhance(1.12)).enhance(1.15)
         pic = pic.filter(ImageFilter.UnsharpMask(radius=3, percent=110))
-    cut = cutout(pic) if pic and cut_ok and not sensitive else None
+    cut = cutout(pic) if pic and CUTOUT and cut_ok and not sensitive else None
     if pic and CARTOON and not sensitive:
         cut = cartoon(cut) if cut else None
         pic = cartoon(pic)
@@ -244,7 +245,13 @@ def visual(item, h, bg=None, cut_ok=True):
     if pic and not cut:
         if sensitive:
             pic = ImageOps.grayscale(pic).convert("RGB")
-        return ImageOps.fit(pic, (W, h), centering=(0.5, 0.3)), label
+        if pic.width / pic.height > 1.25 * W / h:  # dherai katine bhaye pura photo
+            back = ImageOps.fit(pic, (W, h)).filter(ImageFilter.GaussianBlur(16 * S))
+            back = ImageEnhance.Brightness(back).enhance(0.5)
+            full = ImageOps.contain(pic, (W, h), Image.LANCZOS)
+            back.paste(full, ((W - full.width) // 2, (h - full.height) // 2))
+            return back, label
+        return ImageOps.fit(pic, (W, h), Image.LANCZOS, centering=(0.5, 0.3)), label
     if cut or not pic:
         if cut and not bg:  # usai photo dhamilo pari background
             img = ImageOps.fit(pic, (W, h)).filter(ImageFilter.GaussianBlur(14 * S))
@@ -330,6 +337,19 @@ def paste_fade(img, pic, top, edge):
 
 STYLES = ["akhabar", "green", "red", "beige", "boxes", "navy"]
 
+def brand(img, x, y):
+    """logo.png bhaye logo, natra naam."""
+    if not os.path.exists("logo.png"):
+        chip(ImageDraw.Draw(img), x, y, BRAND, WHITE, RED, 34)
+        return
+    logo = Image.open("logo.png").convert("RGBA")
+    logo.thumbnail((330 * S, 140 * S), Image.LANCZOS)
+    pad = 10 * S
+    x, y = x * S, y * S
+    ImageDraw.Draw(img).rounded_rectangle(
+        (x, y, x + logo.width + 2 * pad, y + logo.height + 2 * pad), 18 * S, fill=WHITE)
+    img.paste(logo, (x + pad, y + pad), logo)
+
 def poster(n, group, path):
     item = group[0]
     title = item["title"]
@@ -350,7 +370,7 @@ def poster(n, group, path):
         d.ellipse((-300 * S, 830 * S, 1380 * S, 1120 * S), fill=WHITE)
         d.rectangle((0, 960 * S, W, H), fill=WHITE)
         headline(d, title, 880, 360, INK, "plain", INK)
-        chip(d, 40, 50, BRAND, (20, 90, 170), WHITE, 34)
+        brand(img, 40, 30)
         d.text((W - 40 * S, 85 * S), date, font=font(30 * S), fill=INK, anchor="rm")
     elif style == "green":
         green = (20, 130, 80)
@@ -362,13 +382,13 @@ def poster(n, group, path):
         img.paste(pic, (30 * S, 30 * S), mask)
         headline(d, title, 875, 390, INK, "accent", green)
         chip(d, 55, 55, date, green, WHITE, 30)
-        chip(d, 55, 760, BRAND, WHITE, green, 30)
+        brand(img, 55, 650)
     elif style == "red":
         pic, label = visual(item, 750 * S, bg=bg)
         paste_fade(img, pic, 520, "top")
         headline(d, title, 170, 360, WHITE, "accent", YELLOW)
-        chip(d, 440, 45, BRAND, WHITE, RED, 34)
-        real = None if sensitive or not USE_PHOTO else photo(item["link"])
+        brand(img, 390, 30)
+        real = None if sensitive or not (USE_PHOTO and CUTOUT) else photo(item["link"])
         if real:  # sample jastai sano asli photo
             small = ImageOps.expand(ImageOps.fit(real, (360 * S, 260 * S)), 7 * S, WHITE)
             img.paste(small, (30 * S, 985 * S))
@@ -377,19 +397,19 @@ def poster(n, group, path):
         pic, label = visual(item, 880 * S, bg=tone)
         paste_fade(img, pic, 0, "bottom")
         headline(d, title, 850, 410, WHITE, "mark" if style == "beige" else "boxes", YELLOW)
-        chip(d, 40, 45, BRAND, WHITE, RED, 34)
+        brand(img, 40, 30)
     else:
         pic, label = visual(item, 760 * S)
         paste_fade(img, pic, 510, "top")
         headline(d, title, 190, 340, WHITE, "first", YELLOW)
-        chip(d, 40, 45, BRAND, WHITE, RED, 34)
+        brand(img, 40, 30)
 
     if not sensitive:
         inset(img, title, (170 if style in ("akhabar", "beige", "boxes") else 540) * S)
     d = ImageDraw.Draw(img)
     light = style in ("akhabar", "green")
-    pos = {"akhabar": (40, 180), "green": (55, 150), "red": (40, 540),
-           "beige": (40, 145), "boxes": (40, 145), "navy": (40, 540)}[style]
+    pos = {"akhabar": (40, 195), "green": (55, 140), "red": (40, 540),
+           "beige": (40, 185), "boxes": (40, 185), "navy": (40, 540)}[style]
     chip(d, pos[0], pos[1], badge, RED, WHITE, 28)
     if label:
         d.text((W - 45 * S, (790 if light else 1262) * S), label, font=font(24 * S),
