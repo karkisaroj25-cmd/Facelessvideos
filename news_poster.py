@@ -126,19 +126,73 @@ def photo(link):
     except Exception:
         return None
 
+# Khabar ko shabda anusar pachhadi ka elements
+THEMES = [
+    ("ह्याक साइबर प्रविधि इन्टरनेट एप", "💻🔒🌐📱"),
+    ("क्रिकेट फुटबल खेल खेलाडी", "🏆⚽🏏🥇"),
+    ("मौसम वर्षा हिमपात जाडो हुस्सु", "⛅❄🌧🌡"),
+    ("बजार सेयर बैंक अर्थ सुन मूल्य", "📈💰🏦🪙"),
+    ("संसद सरकार मन्त्री दल निर्वाचन अदालत", "🏛📜🎤🗳"),
+    ("शिक्षा विद्यालय विद्यार्थी परीक्षा", "🎓📚✏🏫"),
+]
+# Yasta khabar ma manche ko pachhadi element rakhiddaina (galat arth lagna sakchha)
+SENSITIVE = "मृत्यु निधन हत्या पक्राउ बलात्कार दुर्घटना आत्महत्या अपराध आरोप ठगी भ्रष्टाचार"
+
+def icons(title):
+    if any(w in title for w in SENSITIVE.split()):
+        return ""
+    for words, chars in THEMES:
+        if any(w in title for w in words.split()):
+            return chars
+    return "📰🌐📢✨"
+
+def decorate(img, title):
+    path = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf"
+    if not os.path.exists(path):
+        return
+    emoji = ImageFont.truetype(path, 109)
+    spots = [(70, 170, 230, -15), (790, 110, 220, 14), (40, 450, 190, 10), (850, 430, 200, -12)]
+    for ch, (x, y, size, angle) in zip(icons(title), spots):
+        tile = Image.new("RGBA", (150, 150))
+        ImageDraw.Draw(tile).text((75, 75), ch, font=emoji, anchor="mm", embedded_color=True)
+        tile = tile.resize((size, size)).rotate(angle, expand=True)
+        img.paste(tile, (x, y), tile)
+
+def cutout(pic):
+    """Manche ko photo background bata kaatne. Namile None."""
+    try:
+        from rembg import new_session, remove
+        cut = remove(pic, session=new_session("u2net_human_seg"))
+        alpha = cut.getchannel("A").point(lambda a: 255 if a > 128 else 0)
+        area = alpha.histogram()[255] / (cut.width * cut.height)
+        if 0.12 < area < 0.85:
+            return cut.crop(alpha.getbbox())
+    except Exception as ex:
+        print("cutout:", ex, file=sys.stderr)
+    return None
+
 def poster(group, path):
     W, H, NAVY = 1080, 1350, (20, 28, 80)
     item = group[0]
     img = Image.new("RGB", (W, H), NAVY)
     pic = photo(item["link"]) if USE_PHOTO else None
-    if pic:
+    cut = cutout(pic) if pic else None
+    if pic and not cut:
         img.paste(ImageOps.fit(pic, (W, 850)), (0, 0))
     d = ImageDraw.Draw(img)
-    if not pic:
+    if cut or not pic:
         for y in range(850):
             k = y / 850
             d.line([(0, y), (W, y)], fill=(int(170 - 150 * k), int(25 + 3 * k), int(50 + 30 * k)))
-        d.text((W / 2, 440), "ताजा खबर", font=font(150), fill="white", anchor="mm")
+        for r in range(180, 381, 65):  # pachhadi ka golo rekha
+            d.ellipse((W / 2 - r, 470 - r, W / 2 + r, 470 + r), outline=(210, 90, 120), width=3)
+        decorate(img, item["title"])
+    if cut:
+        k = min(900 / cut.width, 790 / cut.height)
+        cut = cut.resize((int(cut.width * k), int(cut.height * k)))
+        img.paste(cut, ((W - cut.width) // 2, 850 - cut.height), cut)
+    elif not pic:
+        d.text((W / 2, 470), "ताजा खबर", font=font(130), fill="white", anchor="mm")
     fade = Image.new("L", (1, 220))
     fade.putdata([int(255 * y / 219) for y in range(220)])
     img.paste(Image.new("RGB", (W, 220), NAVY), (0, 630), fade.resize((W, 220)))
