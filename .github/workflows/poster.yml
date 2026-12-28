@@ -23,7 +23,7 @@ jobs:
           USE_AI: "0"
           CARTOON: "0"
           TOP: "5"
-          BRAND: "Mero News"
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
       - run: |
           [ -d output ] || exit 0
           cd output
