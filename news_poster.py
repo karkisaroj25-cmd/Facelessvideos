@@ -127,7 +127,13 @@ def rank(news):
 
 def font(size):
     # Poppins ma Nepali ra English dubai akshar chhan
-    return ImageFont.truetype("fonts/Poppins-Bold.ttf", size)
+    path = "fonts/Poppins-Bold.ttf"
+    if not os.path.exists(path):  # font chhaina bhane afai download
+        os.makedirs("fonts", exist_ok=True)
+        data = get("https://raw.githubusercontent.com/google/fonts/main/ofl/poppins/Poppins-Bold.ttf").content
+        with open(path, "wb") as fh:
+            fh.write(data)
+    return ImageFont.truetype(path, size)
 
 def wrap(draw, text, f, width):
     lines = [""]
