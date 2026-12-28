@@ -220,7 +220,7 @@ def ai_art(title):
         from diffusers import AutoPipelineForText2Image
         if _pipe is None:
             _pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo")
-        prompt = f"flat vector illustration of {subject}, colorful, no people, no text"
+        prompt = f"realistic close-up stock photograph of {subject}, natural light, sharp focus, no people, no text"
         return _pipe(prompt, num_inference_steps=2, guidance_scale=0.0).images[0]
     except Exception as ex:
         print("ai:", ex, file=sys.stderr)
@@ -231,7 +231,7 @@ def visual(item, h, bg=None, cut_ok=True):
     title, W = item["title"], 1080 * S
     art = ai_art(title)
     if art:
-        return ImageOps.fit(art, (W, h)), "AI चित्र"
+        return ImageOps.fit(art, (W, h), Image.LANCZOS), "AI प्रतीकात्मक चित्र"
     pic = photo(item["link"]) if USE_PHOTO else None
     label = "फोटो: " + item["source"] if pic else ""
     sensitive = any(w in title for w in SENSITIVE.split())
@@ -424,6 +424,9 @@ def poster(n, group, path):
     chip(d, pos[0], pos[1], badge, RED, WHITE, 28)
     d.text((W / 2, 1300 * S), "पूरा समाचार कमेन्टमा", font=font(36 * S),
            fill=RED if light else YELLOW, anchor="mm")
+    if label.startswith("AI"):  # AI photo lai asli nabujhiyos
+        ImageDraw.Draw(img).text((W - 45 * S, 1245 * S), label, font=font(24 * S), fill=WHITE,
+                                 anchor="rm", stroke_width=2 * S, stroke_fill="black")
     img.save(path)
 
 PROMPT = """Rewrite this Nepali news headline so it is catchy and makes people want to read.
