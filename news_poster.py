@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Pachhillo 5 ghantako hot khabar bata news poster banaune."""
 from functools import lru_cache
+import subprocess
 import calendar, io, json, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
@@ -9,7 +10,7 @@ import feedparser, requests
 from bs4 import BeautifulSoup
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
-BRAND = os.getenv("BRAND", "Mero News")
+BRAND = "हाम्रो चितवन"
 HOURS = int(os.getenv("HOURS", "5"))
 TOP = int(os.getenv("TOP", "5"))
 # Arkako photo use garna anumati chahinchha, tesaile default band
@@ -337,6 +338,19 @@ def paste_fade(img, pic, top, edge):
 
 STYLES = ["akhabar", "green", "red", "beige", "boxes", "navy"]
 
+BS_MONTHS = "बैशाख जेठ असार साउन भदौ असोज कात्तिक मंसिर पुष माघ फागुन चैत".split()
+
+def bs_date(t):
+    """Nepali miti, jastai: १३ पुष २०८३"""
+    try:
+        import nepali_datetime
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "nepali-datetime"], check=True)
+        import nepali_datetime
+    d = nepali_datetime.date.from_datetime_date(t.astimezone(NPT).date())
+    text = f"{d.day} {BS_MONTHS[d.month - 1]} {d.year}"
+    return text.translate(str.maketrans("0123456789", "०१२३४५६७८९"))
+
 def brand(img, x, y):
     """logo.png bhaye logo, natra naam."""
     if not os.path.exists("logo.png"):
@@ -360,8 +374,7 @@ def poster(n, group, path):
           "boxes": (90, 5, 12), "navy": (12, 20, 50)}[style]
     img = Image.new("RGB", (W, H), bg)
     d = ImageDraw.Draw(img)
-    badge = "चितवन विशेष" if any(w in title for w in CHITWAN) else "ताजा खबर"
-    date = item["time"].astimezone(NPT).strftime("%Y-%m-%d")
+    badge = bs_date(item["time"])
 
     if style == "akhabar":
         pic, label = visual(item, 690 * S, cut_ok=False)
@@ -371,7 +384,6 @@ def poster(n, group, path):
         d.rectangle((0, 960 * S, W, H), fill=WHITE)
         headline(d, title, 880, 360, INK, "plain", INK)
         brand(img, 40, 30)
-        d.text((W - 40 * S, 85 * S), date, font=font(30 * S), fill=INK, anchor="rm")
     elif style == "green":
         green = (20, 130, 80)
         d.rectangle((0, 0, W, 460 * S), fill=green)
@@ -381,7 +393,6 @@ def poster(n, group, path):
         ImageDraw.Draw(mask).rounded_rectangle((0, 0, *pic.size), 40 * S, fill=255)
         img.paste(pic, (30 * S, 30 * S), mask)
         headline(d, title, 875, 390, INK, "accent", green)
-        chip(d, 55, 55, date, green, WHITE, 30)
         brand(img, 55, 650)
     elif style == "red":
         pic, label = visual(item, 750 * S, bg=bg)
@@ -411,13 +422,8 @@ def poster(n, group, path):
     pos = {"akhabar": (40, 195), "green": (55, 140), "red": (40, 540),
            "beige": (40, 185), "boxes": (40, 185), "navy": (40, 540)}[style]
     chip(d, pos[0], pos[1], badge, RED, WHITE, 28)
-    if label:
-        d.text((W - 45 * S, (790 if light else 1262) * S), label, font=font(24 * S),
-               fill=WHITE, anchor="rm", stroke_width=2 * S, stroke_fill="black")
-    sources = ", ".join(sorted({x["source"] for x in group}))
-    when = item["time"].astimezone(NPT).strftime("%H:%M")
-    d.text((W / 2, 1310 * S), f"स्रोत: {sources}  |  {date} {when}", font=font(27 * S),
-           fill=(110, 110, 120) if light else (225, 225, 235), anchor="mm")
+    d.text((W / 2, 1300 * S), "पूरा समाचार कमेन्टमा", font=font(36 * S),
+           fill=RED if light else YELLOW, anchor="mm")
     img.save(path)
 
 def main():
