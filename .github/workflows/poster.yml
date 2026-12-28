@@ -22,3 +22,12 @@ jobs:
       - run: gh release create "poster-$GITHUB_RUN_ID" output/* --title "पोस्टर $(TZ=Asia/Kathmandu date '+%F %H:%M')" --notes "News posters" --latest=false
         env:
           GH_TOKEN: ${{ github.token }}
+      - run: |
+          cd output
+          for f in *.png; do echo "![]($f)"; done > README.md
+          git init -q -b posters
+          git config user.name news-bot
+          git config user.email news-bot@users.noreply.github.com
+          git add .
+          git commit -qm posters
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" posters
