@@ -1,17 +1,21 @@
 #!/usr/bin/env python3
 """Pachhillo 5 ghantako hot khabar bata news poster banaune."""
+from functools import lru_cache
 import calendar, io, json, os, re, sys, time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin, urlparse
 
 import feedparser, requests
 from bs4 import BeautifulSoup
-from PIL import Image, ImageDraw, ImageFont, ImageOps, features
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, features
 
 BRAND = os.getenv("BRAND", "Mero News")
 HOURS = int(os.getenv("HOURS", "5"))
 TOP = int(os.getenv("TOP", "5"))
 # Arkako photo use garna anumati chahinchha, tesaile default band
+S = 2  # HD: 2160x2700
+CARTOON = os.getenv("CARTOON", "0") == "1"
+CHITWAN = "चितवन भरतपुर रत्ननगर खैरहनी राप्ती कालिका माडी सौराहा नारायणगढ गितानगर Chitwan".split()
 USE_PHOTO = os.getenv("USE_PHOTO", "0") == "1"
 NPT = timezone(timedelta(hours=5, minutes=45))
 UA = {"User-Agent": "Mozilla/5.0 (NewsPosterBot)"}
@@ -87,8 +91,27 @@ def grams(text):
     s = re.sub(r"[\s\W]+", " ", text.lower())
     return {w[:4] for w in s.split() if len(w) > 2}
 
+def load_seen():
+    try:
+        with open("seen_posters.json", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return []
+
+def cartoon(pic):
+    rgb = pic.convert("RGB")
+    color = ImageEnhance.Color(ImageOps.posterize(rgb.filter(ImageFilter.MedianFilter(5)), 4)).enhance(1.4)
+    edges = rgb.convert("L").filter(ImageFilter.MedianFilter(5)).filter(ImageFilter.FIND_EDGES)
+    lines = edges.point(lambda v: 90 if v > 45 else 255).convert("RGB")
+    out = ImageChops.multiply(color, lines)
+    if pic.mode == "RGBA":
+        out.putalpha(pic.getchannel("A"))
+    return out
+
 def rank(news):
     """Dherai site le lekheko khabar = hot cake."""
+    seen = set(load_seen())
+    news = [n for n in news if n["link"] not in seen]
     groups = []
     for n in sorted(news, key=lambda x: x["time"], reverse=True):
         a = grams(n["title"])
@@ -99,15 +122,12 @@ def rank(news):
                 break
         else:
             groups.append([n])
-    groups.sort(key=lambda g: (len({x["source"] for x in g}), g[0]["time"]), reverse=True)
+    groups.sort(key=lambda g: (any(w in x["title"] for x in g for w in CHITWAN), len({x["source"] for x in g}), g[0]["time"]), reverse=True)
     return groups[:TOP]
 
 def font(size):
-    for p in ("fonts/NotoSansDevanagari-Bold.ttf",
-              "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Bold.ttf"):
-        if os.path.exists(p):
-            return ImageFont.truetype(p, size)
-    sys.exit("Devanagari font bhetiena: sudo apt install fonts-noto-core")
+    # Poppins ma Nepali ra English dubai akshar chhan
+    return ImageFont.truetype("fonts/Poppins-Bold.ttf", size)
 
 def wrap(draw, text, f, width):
     lines = [""]
@@ -119,6 +139,7 @@ def wrap(draw, text, f, width):
             lines.append(w)
     return lines
 
+@lru_cache(maxsize=32)
 def photo(link):
     try:
         url = meta(BeautifulSoup(get(link).content, "html.parser"), "og:image")
@@ -155,6 +176,7 @@ def decorate(img, title):
     for ch, (x, y, size, angle) in zip(icons(title), spots):
         tile = Image.new("RGBA", (150, 150))
         ImageDraw.Draw(tile).text((75, 75), ch, font=emoji, anchor="mm", embedded_color=True)
+        x, y, size = x * S, y * S, size * S
         tile = tile.resize((size, size)).rotate(angle, expand=True)
         img.paste(tile, (x, y), tile)
 
@@ -171,52 +193,205 @@ def cutout(pic):
         print("cutout:", ex, file=sys.stderr)
     return None
 
-def poster(group, path):
-    W, H, NAVY = 1080, 1350, (20, 28, 80)
-    item = group[0]
-    img = Image.new("RGB", (W, H), NAVY)
+# AI chitra: kalpanik cartoon matra, asli manche wa ghatana hoina
+PROMPTS = {
+    "💻🔒🌐📱": "laptop, padlock and glowing globe network",
+    "🏆⚽🏏🥇": "cricket bat, ball, football and golden trophy",
+    "⛅❄🌧🌡": "sky with clouds, sun and mountains",
+    "📈💰🏦🪙": "rising chart, coins and a bank building",
+    "🎓📚✏🏫": "books, pencils and a graduation cap",
+}
+_pipe = None
+
+def ai_art(title):
+    global _pipe
+    subject = PROMPTS.get(icons(title))
+    if not subject or os.getenv("USE_AI", "0") != "1":
+        return None
+    try:
+        from diffusers import AutoPipelineForText2Image
+        if _pipe is None:
+            _pipe = AutoPipelineForText2Image.from_pretrained("stabilityai/sd-turbo")
+        prompt = f"flat vector illustration of {subject}, colorful, no people, no text"
+        return _pipe(prompt, num_inference_steps=2, guidance_scale=0.0).images[0]
+    except Exception as ex:
+        print("ai:", ex, file=sys.stderr)
+        return None
+
+def visual(item, h, bg=None, cut_ok=True):
+    """Poster ko chitra wala bhag. (image, label) farkauchha."""
+    title, W = item["title"], 1080 * S
+    art = ai_art(title)
+    if art:
+        return ImageOps.fit(art, (W, h)), "AI चित्र"
     pic = photo(item["link"]) if USE_PHOTO else None
-    cut = cutout(pic) if pic else None
+    label = "फोटो: " + item["source"] if pic else ""
+    sensitive = any(w in title for w in SENSITIVE.split())
+    if pic:  # rang ra dhar matra chamkaune, photo ko kura nafarne
+        pic = ImageEnhance.Color(ImageEnhance.Contrast(pic).enhance(1.12)).enhance(1.15)
+        pic = pic.filter(ImageFilter.UnsharpMask(radius=3, percent=110))
+    cut = cutout(pic) if pic and cut_ok and not sensitive else None
+    if pic and CARTOON and not sensitive:
+        cut = cartoon(cut) if cut else None
+        pic = cartoon(pic)
+        label = "कार्टुन शैली · " + label
     if pic and not cut:
-        img.paste(ImageOps.fit(pic, (W, 850)), (0, 0))
-    d = ImageDraw.Draw(img)
+        if sensitive:
+            pic = ImageOps.grayscale(pic).convert("RGB")
+        return ImageOps.fit(pic, (W, h), centering=(0.5, 0.3)), label
     if cut or not pic:
-        for y in range(850):
-            k = y / 850
-            d.line([(0, y), (W, y)], fill=(int(170 - 150 * k), int(25 + 3 * k), int(50 + 30 * k)))
-        for r in range(180, 381, 65):  # pachhadi ka golo rekha
-            d.ellipse((W / 2 - r, 470 - r, W / 2 + r, 470 + r), outline=(210, 90, 120), width=3)
-        decorate(img, item["title"])
+        if cut and not bg:  # usai photo dhamilo pari background
+            img = ImageOps.fit(pic, (W, h)).filter(ImageFilter.GaussianBlur(14 * S))
+            img = ImageEnhance.Brightness(img).enhance(0.45)
+        else:
+            base = bg or (130, 15, 40)
+            img = Image.new("RGB", (W, h))
+            d = ImageDraw.Draw(img)
+            for y in range(h):
+                d.line([(0, y), (W, y)], fill=tuple(int(c * (1 - 0.35 * y / h)) for c in base))
     if cut:
-        k = min(900 / cut.width, 790 / cut.height)
-        cut = cut.resize((int(cut.width * k), int(cut.height * k)))
-        img.paste(cut, ((W - cut.width) // 2, 850 - cut.height), cut)
-    elif not pic:
-        d.text((W / 2, 470), "ताजा खबर", font=font(130), fill="white", anchor="mm")
-    fade = Image.new("L", (1, 220))
-    fade.putdata([int(255 * y / 219) for y in range(220)])
-    img.paste(Image.new("RGB", (W, 220), NAVY), (0, 630), fade.resize((W, 220)))
-    d.rounded_rectangle((40, 40, 70 + d.textlength(BRAND, font=font(38)), 110), 16, fill="white")
-    d.text((55, 75), BRAND, font=font(38), fill=NAVY, anchor="lm")
-    size = 76
+        k = min(960 * S / cut.width, (h - 170 * S) / cut.height)
+        cut = cut.resize((int(cut.width * k), int(cut.height * k)), Image.LANCZOS)
+        pos = ((W - cut.width) // 2, h - cut.height)
+        mask = Image.new("L", (W, h))
+        mask.paste(cut.getchannel("A"), pos)
+        glow = mask.filter(ImageFilter.GaussianBlur(10 * S)).point(lambda v: min(255, v * 3))
+        img.paste((255, 255, 255), (0, 0), glow)
+        img.paste(cut, pos, cut)
+    return img, label
+
+# elements/ folder ma aafnai asli photo rakhne
+ELEMENTS = {"💻🔒🌐📱": "tech", "🏆⚽🏏🥇": "sport", "⛅❄🌧🌡": "weather",
+            "📈💰🏦🪙": "money", "🏛📜🎤🗳": "politics", "🎓📚✏🏫": "education"}
+
+def inset(img, title, top):
+    path = f"elements/{ELEMENTS.get(icons(title))}.jpg"
+    if not os.path.exists(path):
+        return
+    size = 300 * S
+    pic = ImageOps.fit(Image.open(path).convert("RGB"), (size, size))
+    mask = Image.new("L", (size, size))
+    ImageDraw.Draw(mask).ellipse((0, 0, size - 1, size - 1), fill=255)
+    x, y = img.width - size - 50 * S, top + 130 * S
+    d = ImageDraw.Draw(img)
+    d.ellipse((x - 9 * S, y - 9 * S, x + size + 9 * S, y + size + 9 * S), fill="white")
+    img.paste(pic, (x, y), mask)
+    d.text((x + size / 2, y + size + 30 * S), "प्रतीकात्मक", font=font(24 * S),
+           fill="white", anchor="mm", stroke_width=2 * S, stroke_fill="black")
+
+W_, H_ = 1080, 1350
+RED, YELLOW, INK, WHITE = (210, 20, 35), (255, 190, 30), (20, 20, 28), (255, 255, 255)
+
+def headline(d, title, top, height, color, mode, accent):
+    size = 78 * S
     while True:
         f = font(size)
-        lines = wrap(d, item["title"], f, W - 100)
-        if len(lines) * size * 1.45 <= 380 or size <= 36:
+        lines = wrap(d, title, f, (W_ - 130) * S)
+        if len(lines) * size * 1.6 <= height * S or size <= 32 * S:
             break
-        size -= 4
-    y = 870
+        size -= 4 * S
+    y = top * S + max(0, (height * S - len(lines) * size * 1.6) / 2)
+    mid, last = W_ * S / 2, len(lines) - 1
     for i, line in enumerate(lines):
-        color = (255, 208, 40) if i < (len(lines) + 1) // 2 else "white"
-        d.text((W / 2, y), line, font=f, fill=color, anchor="ma")
-        y += size * 1.45
+        c, box = color, None
+        half = d.textlength(line, font=f) / 2 + 18 * S
+        if mode == "accent" and i == last:
+            c = accent
+        elif mode == "first" and i == 0:
+            c = accent
+        elif mode == "mark" and i in (0, last):
+            box, c = accent, INK
+        elif mode == "boxes":
+            box, c = (RED, WHITE) if i == 1 else (WHITE, INK)
+        if box:
+            d.rectangle((mid - half, y - 4 * S, mid + half, y + size * 1.45), fill=box)
+        d.text((mid, y), line, font=f, fill=c, anchor="ma")
+        y += size * 1.6
+
+def chip(d, x, y, text, fill, color, size=32):
+    f = font(size * S)
+    d.rounded_rectangle((x * S, y * S, x * S + d.textlength(text, font=f) + 36 * S,
+                         (y + size * 2) * S), 10 * S, fill=fill)
+    d.text((x * S + 18 * S, (y + size) * S), text, font=f, fill=color, anchor="lm")
+
+def paste_fade(img, pic, top, edge):
+    """photo ko mathi wa tala ko kinara bistarai milaune."""
+    ramp = Image.new("L", (1, pic.height), 255)
+    for i in range(160 * S):
+        row = i if edge == "top" else pic.height - 1 - i
+        ramp.putpixel((0, row), int(255 * i / (160 * S)))
+    img.paste(pic, (0, top * S), ramp.resize(pic.size))
+
+STYLES = ["akhabar", "green", "red", "beige", "boxes", "navy"]
+
+def poster(n, group, path):
+    item = group[0]
+    title = item["title"]
+    sensitive = any(w in title for w in SENSITIVE.split())
+    style = "akhabar" if sensitive else STYLES[n % len(STYLES)]
+    W, H = W_ * S, H_ * S
+    bg = {"akhabar": WHITE, "green": WHITE, "red": (150, 8, 18), "beige": (8, 8, 10),
+          "boxes": (90, 5, 12), "navy": (12, 20, 50)}[style]
+    img = Image.new("RGB", (W, H), bg)
+    d = ImageDraw.Draw(img)
+    badge = "चितवन विशेष" if any(w in title for w in CHITWAN) else "ताजा खबर"
+    date = item["time"].astimezone(NPT).strftime("%Y-%m-%d")
+
+    if style == "akhabar":
+        pic, label = visual(item, 690 * S, cut_ok=False)
+        img.paste(pic, (0, 170 * S))
+        d.ellipse((-300 * S, 815 * S, 1380 * S, 1100 * S), fill=(20, 110, 190))
+        d.ellipse((-300 * S, 830 * S, 1380 * S, 1120 * S), fill=WHITE)
+        d.rectangle((0, 960 * S, W, H), fill=WHITE)
+        headline(d, title, 880, 360, INK, "plain", INK)
+        chip(d, 40, 50, BRAND, (20, 90, 170), WHITE, 34)
+        d.text((W - 40 * S, 85 * S), date, font=font(30 * S), fill=INK, anchor="rm")
+    elif style == "green":
+        green = (20, 130, 80)
+        d.rectangle((0, 0, W, 460 * S), fill=green)
+        pic, label = visual(item, 820 * S, cut_ok=False)
+        pic = pic.resize((W - 60 * S, 820 * S))
+        mask = Image.new("L", pic.size)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, *pic.size), 40 * S, fill=255)
+        img.paste(pic, (30 * S, 30 * S), mask)
+        headline(d, title, 875, 390, INK, "accent", green)
+        chip(d, 55, 55, date, green, WHITE, 30)
+        chip(d, 55, 760, BRAND, WHITE, green, 30)
+    elif style == "red":
+        pic, label = visual(item, 750 * S, bg=bg)
+        paste_fade(img, pic, 520, "top")
+        headline(d, title, 170, 360, WHITE, "accent", YELLOW)
+        chip(d, 440, 45, BRAND, WHITE, RED, 34)
+        real = None if sensitive or not USE_PHOTO else photo(item["link"])
+        if real:  # sample jastai sano asli photo
+            small = ImageOps.expand(ImageOps.fit(real, (360 * S, 260 * S)), 7 * S, WHITE)
+            img.paste(small, (30 * S, 985 * S))
+    elif style in ("beige", "boxes"):
+        tone = (190, 170, 140) if style == "beige" else (150, 10, 20)
+        pic, label = visual(item, 880 * S, bg=tone)
+        paste_fade(img, pic, 0, "bottom")
+        headline(d, title, 850, 410, WHITE, "mark" if style == "beige" else "boxes", YELLOW)
+        chip(d, 40, 45, BRAND, WHITE, RED, 34)
+    else:
+        pic, label = visual(item, 760 * S)
+        paste_fade(img, pic, 510, "top")
+        headline(d, title, 190, 340, WHITE, "first", YELLOW)
+        chip(d, 40, 45, BRAND, WHITE, RED, 34)
+
+    if not sensitive:
+        inset(img, title, (170 if style in ("akhabar", "beige", "boxes") else 540) * S)
+    d = ImageDraw.Draw(img)
+    light = style in ("akhabar", "green")
+    pos = {"akhabar": (40, 180), "green": (55, 150), "red": (40, 540),
+           "beige": (40, 145), "boxes": (40, 145), "navy": (40, 540)}[style]
+    chip(d, pos[0], pos[1], badge, RED, WHITE, 28)
+    if label:
+        d.text((W - 45 * S, (790 if light else 1262) * S), label, font=font(24 * S),
+               fill=WHITE, anchor="rm", stroke_width=2 * S, stroke_fill="black")
     sources = ", ".join(sorted({x["source"] for x in group}))
-    if pic:
-        d.text((W - 30, 40), "फोटो: " + item["source"], font=font(28), fill="white",
-               anchor="ra", stroke_width=2, stroke_fill="black")
-    when = item["time"].astimezone(NPT).strftime("%Y-%m-%d %H:%M")
-    d.text((W / 2, 1290), f"स्रोत: {sources}  |  {when}", font=font(30),
-           fill=(190, 200, 235), anchor="mm")
+    when = item["time"].astimezone(NPT).strftime("%H:%M")
+    d.text((W / 2, 1310 * S), f"स्रोत: {sources}  |  {date} {when}", font=font(27 * S),
+           fill=(110, 110, 120) if light else (225, 225, 235), anchor="mm")
     img.save(path)
 
 def main():
@@ -224,13 +399,17 @@ def main():
         print("Chetawani: raqm chhaina, Nepali akshar bigrana sakchha", file=sys.stderr)
     groups = rank(collect())
     if not groups:
-        sys.exit("Taja khabar bhetiena")
+        print("Naya khabar chhaina")
+        return
     os.makedirs("output", exist_ok=True)
     report = []
     for i, g in enumerate(groups, 1):
-        poster(g, f"output/news_{i}.png")
+        poster(i - 1 + datetime.now(NPT).hour, g, f"output/news_{i}.png")
         report.append(dict(poster=f"news_{i}.png", title=g[0]["title"],
                            links=[x["link"] for x in g]))
+    used = load_seen() + [x["link"] for g in groups for x in g]
+    with open("output/seen_posters.json", "w", encoding="utf-8") as fh:
+        json.dump(used[-500:], fh)
     with open("output/news.json", "w", encoding="utf-8") as fh:
         json.dump(report, fh, ensure_ascii=False, indent=2)
     print(f"{len(groups)} poster output/ ma bane")
