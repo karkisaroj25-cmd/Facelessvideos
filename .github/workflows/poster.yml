@@ -1,0 +1,24 @@
+name: News poster
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "15 */5 * * *"
+permissions:
+  contents: write
+jobs:
+  poster:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update && sudo apt-get install -y fonts-noto-core libfribidi0
+      - run: pip install requests feedparser beautifulsoup4 Pillow
+      - run: python news_poster.py
+        env:
+          USE_PHOTO: "1"
+          BRAND: "Mero News"
+      - run: gh release create "poster-$GITHUB_RUN_ID" output/* --title "पोस्टर $(TZ=Asia/Kathmandu date '+%F %H:%M')" --notes "News posters" --latest=false
+        env:
+          GH_TOKEN: ${{ github.token }}
