@@ -7,23 +7,20 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import requests
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 SITE = "https://www.ujyaaloonline.com"
 NPT = timezone(timedelta(hours=5, minutes=45))
 HOURS = 2
 CHANNEL = "समाचार अपडेट"   # your channel name
-NAVY, RED = "#0b1a33", "#c8102e"
 ACCIDENT = ["दुर्घटना", "घाइते", "आगलागी", "पहिरो", "बाढी", "ज्यान गयो", "मृत्यु"]
 SECTIONS = [("/politics", 3, None), ("/social", 2, ACCIDENT),   # (page, stories, filter)
             ("/world", 3, None), ("/sport", 2, None)]
 COUNT = 10
 W, H = 1080, 1350
+PH = 1000                       # photo height
 OUT, TMP = Path("output"), Path("tmp")
 SEEN = Path("seen.json")
-NEPALI_DIGITS = False           # True shows १ २ ३
-TITLES = ["देश दुनियाको खबर", "हामी निरन्तर तपाईंको खबरको साथमा",
-          'तपाईंको हातमा "खबर संक्षेप" को साथमा', "निष्पक्ष समाचारको स्वतन्त्र अभ्यास"]
 UA = {"User-Agent": "Mozilla/5.0 (news-video-bot)"}
 
 
@@ -145,8 +142,6 @@ def collect():
     return chosen[:COUNT]
 
 
-
-
 def demo_news():
     return [{"url": f"demo{i}", "title": f"नमुना समाचार {i}: काठमाडौंमा आज महत्त्वपूर्ण बैठक बस्यो",
              "summary": "यो परीक्षणका लागि राखिएको समाचार हो।", "section": "राजनीति",
@@ -159,7 +154,7 @@ def ease(x):
     return 1 - (1 - x) ** 3
 
 
-# ---------- design (based on your reference, 1080x1350) ----------
+# ---------- design (1080x1350): photo, NEWS UPDATE, headline ----------
 FPS, RATE = 25, 44100
 TRANS = 1.0                      # slide change time
 SPEED = 1.15                     # reading speed
@@ -181,26 +176,13 @@ def bezier(p0, c, p1, n=60):
 
 @lru_cache(maxsize=None)
 def curves():
-    """The red, grey and white wave at the bottom (drawn once, smooth edges)."""
+    """White, grey and red wave under the photo (the headline sits on the red)."""
     img = Image.new("RGBA", (W * 2, H * 2))
     d = ImageDraw.Draw(img)
-
-    def fill(points, color):
-        d.polygon([(x * 2, (y - 400) * 2) for x, y in points], fill=color)
-
-    bottom = [(W, H + 400), (0, H + 400)]
-    top = bezier((0, 1312), (430, 1640), (W, 1198))
-    fill(top + bottom, "#e4e4e4")
-    fill(top + bezier((W, 1262), (470, 1665), (0, 1330)), "#c6c6c6")
-    fill(bezier((0, 1312), (170, 1430), (370, 1448)) +
-         bezier((370, 1448), (560, 1500), (760, 1500)) +
-         bezier((760, 1500), (930, 1470), (W, 1385)) + bottom, "#9c0000")
-    fill(bezier((0, 1400), (420, 1610), (W, 1420)) + bottom, "#7a0000")
-    for k in range(9):                               # thin contour lines
-        y = 1500 + k * 50
-        line = (bezier((0, y), (90, y - 110), (170, y + 40)) +
-                bezier((170, y + 40), (250, y + 190), (420, y + 260)))
-        d.line([(x * 2, (yy - 400) * 2) for x, yy in line], fill="#8c1414", width=3)
+    for off, color in ((0, "#e4e4e4"), (22, "#c6c6c6"), (44, "#9c0000")):
+        points = bezier((0, 900 + off), (500, 1010 + off), (W, 850 + off))
+        points += [(W, H), (0, H)]
+        d.polygon([(x * 2, y * 2) for x, y in points], fill=color)
     return img.resize((W, H), Image.LANCZOS)
 
 
@@ -208,12 +190,12 @@ def curves():
 def shade():
     ramp = Image.new("L", (1, H))
     for y in range(H):
-        ramp.putpixel((0, y), int(238 * min(max((y - 300) / 540, 0), 1)))
+        ramp.putpixel((0, y), int(200 * min(max((y - 650) / 300, 0), 1)))
     return ramp.resize((W, H))
 
 
 def gradient_shape(points, size):
-    """Orange-to-pink shape like the reference."""
+    """Orange-to-pink shape."""
     mask = Image.new("L", size, 0)
     ImageDraw.Draw(mask).polygon(points, fill=255)
     ramp = Image.linear_gradient("L").rotate(90).resize(size)
@@ -230,9 +212,9 @@ def kicker():
     red = gradient_shape([(15, 24), (185, 24), (222, 72), (185, 121), (0, 121)], (230, 150))
     img.alpha_composite(red, (0, 0))
     d = ImageDraw.Draw(img)
-    d.polygon([(195, 24), (392 + 135, 24), (512, 121), (195, 121), (232, 72)], fill="white")
-    d.text((100, 72), "THIS", font=en_font(52, True), fill="white", anchor="mm")
-    d.text((372, 72), "JUST IN", font=en_font(52, True), fill="#111111", anchor="mm")
+    d.polygon([(195, 24), (527, 24), (512, 121), (195, 121), (232, 72)], fill="white")
+    d.text((100, 72), "NEWS", font=en_font(46, True), fill="white", anchor="mm")
+    d.text((372, 72), "UPDATE", font=en_font(50, True), fill="#111111", anchor="mm")
     bar = gradient_shape([(16, 0), (45, 0), (29, 98), (0, 98)], (46, 100))
     img.alpha_composite(bar, (535, 0))
     d.polygon([(572, 47), (599, 47), (583, 143), (556, 143)], fill="white")
@@ -251,14 +233,12 @@ def wrap_words(text, f, width, limit):
     return lines
 
 
-def word_sprites(lines, f, x, y, step, center=None):
+def word_sprites(lines, f, x, y, step):
     """Each word as its own small picture, so words can appear one by one."""
     sprites = []
     for n, words in enumerate(lines):
-        line = " ".join(words)
-        left = x if center is None else center - f.getlength(line) / 2
         for k, word in enumerate(words):
-            px = left + f.getlength(" ".join(words[:k]) + (" " if k else ""))
+            px = x + f.getlength(" ".join(words[:k]) + (" " if k else ""))
             sprite = Image.new("RGBA", (int(f.getlength(word)) + 20, int(f.size * 1.9)))
             ImageDraw.Draw(sprite).text((10, int(f.size * 1.35)), word, font=f,
                                         fill="white", anchor="ls")
@@ -276,38 +256,46 @@ def fade_paste(img, sprite, xy, alpha):
 
 
 def reveal(img, sprites, t, start, span):
-    """Words appear from the LAST to the first, like your reference."""
+    """Words appear from the LAST to the first."""
     gap = span / max(len(sprites), 1)
     for k, (sprite, x, y) in enumerate(reversed(sprites)):
         a = ease((t - start - k * gap) / .25)
         fade_paste(img, sprite, (x - int(40 * (1 - a)), y), a)
 
 
-def prepare(item):
-    photo = ImageOps.fit(item["photo"], (W, 1100), Image.LANCZOS)
-    for size in (68, 62, 56, 50):
+def prepare(item, motion):
+    photo = ImageOps.fit(item["photo"], (W, PH), Image.LANCZOS)
+    for size in (68, 62, 56, 50, 44):
         f = font(size)
-        lines = wrap_words(item["title"], f, 860, 99)
-        if len(lines) <= 4:
+        lines = wrap_words(item["title"], f, 960, 99)
+        if len(lines) <= 3:
             break
-    lines = wrap_words(item["title"], f, 860, 4)
+    lines = wrap_words(item["title"], f, 960, 3)
     step = int(f.size * 1.3)
-    last = 790                                        # baseline of the last line
-    first = last - (len(lines) - 1) * step
+    first = 1168 - (len(lines) - 1) * step // 2       # centred under the badge
     head = word_sprites(lines, f, 50, first, step)
-    body_font = font(32)
-    body = word_sprites(wrap_words(item["summary"], body_font, 880, 3),
-                        body_font, 0, 1160, 46, center=W / 2)
-    return photo, head, body, first - f.size - 170
+    return photo, head, motion % 4
+
+
+def moving_photo(photo, p, motion):
+    """0 zoom in, 1 left to right, 2 right to left, 3 zoom out. p goes 0..1."""
+    if motion == 0:
+        zoom, side = 1.0 + .18 * p, .5
+    elif motion == 1:
+        zoom, side = 1.18, 1 - p        # picture moves left -> right
+    elif motion == 2:
+        zoom, side = 1.18, p            # picture moves right -> left
+    else:
+        zoom, side = 1.18 - .18 * p, .5
+    w, h = W / zoom, PH / zoom
+    x, y = (W - w) * side, (PH - h) * .4
+    return photo.resize((W, PH), Image.BICUBIC, box=(x, y, x + w, y + h))
 
 
 def slide(parts, t, secs):
-    photo, head, body, kicker_y = parts
-    zoom = 1 + .09 * t / secs                          # slow photo zoom
-    w, h = W / zoom, 1100 / zoom
-    x, y = (W - w) / 2, (1100 - h) * .4
+    photo, head, motion = parts
     img = Image.new("RGB", (W, H), "#7a0000")
-    img.paste(photo.resize(photo.size, Image.BICUBIC, box=(x, y, x + w, y + h)), (0, 0))
+    img.paste(moving_photo(photo, min(t / secs, 1.0), motion), (0, 0))
     img.paste("#050505", (0, 0, W, H), shade())
     img.paste(curves(), (0, 0), curves())
     if t < .35:                                        # fade in from white
@@ -315,14 +303,10 @@ def slide(parts, t, secs):
     leaving = 1 - ease((t - (secs - .9)) / .4)         # tags leave at the end
 
     a = ease((t - .35) / .35)
-    fade_paste(img, kicker(), (40 - int(500 * (1 - a)), int(kicker_y)), min(a, leaving))
+    fade_paste(img, kicker(), (40 - int(500 * (1 - a)), 850), min(a, leaving))
 
     reveal(img, head, t, .6, .7)
     d = ImageDraw.Draw(img)
-    if t > 1.0:
-        d.text((52, 865), f"– {datetime.now(NPT):%d %B, %Y}".upper(),
-               font=en_font(32), fill="#eeeeee", anchor="ls")
-    reveal(img, body, t, 1.0, 1.1)
     rise = int(110 * (1 - ease((t - .9) / .4)))
     for cx in (451, 510, 569, 628):
         d.ellipse([cx - 14, 1298 + rise, cx + 14, 1326 + rise], outline="white", width=7)
@@ -458,7 +442,7 @@ def build(news, demo):
          "-c:a", "copy", "-shortest", str(final)], stdin=subprocess.PIPE)
     last = None
     for i, item, secs in plan:
-        parts = prepare(item)
+        parts = prepare(item, i - 1)
         if last is not None:
             first = slide(parts, 0, secs)
             for k in range(round(TRANS * FPS)):
